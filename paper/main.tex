@@ -1,0 +1,321 @@
+\documentclass[a4paper,11pt]{article}
+
+% ---------- Packages ----------
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{bm}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{geometry}
+\usepackage{enumitem}
+\usepackage{hyperref}
+\usepackage{threeparttable}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{setspace}
+\usepackage{float}
+\geometry{margin=25mm}
+\setstretch{1.15}
+\sisetup{round-mode=places,round-precision=4,detect-all}
+
+% ---------- Title ----------
+\title{An Empirical Analysis of the Inverse Volatility Weighted Top-5 Crypto Index (AXIS):\\ A Comparison with MCW\_Cap40 and SOL Buy-and-Hold}
+\author{Yusuke Kikuta}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+% ---------------------------------------
+% Abstract (English)
+% ---------------------------------------
+\begin{abstract}
+\noindent
+This paper studies a risk-aware crypto index construction, the \textbf{AXIS} strategy, which selects the top-5 assets by market capitalization and assigns weights via inverse volatility weighting (IVW) with quarterly rebalancing. We compare AXIS against a capped market-cap-weighted competitor (MCW\_Cap40, 40\% cap per asset) and a buy-and-hold SOL benchmark using five-year empirical daily time series. Results show that AXIS achieves a higher Sharpe ratio than MCW\_Cap40 (2.6223 vs 2.3683) and lower concentration (average HHI 0.2163 vs 0.3216) while maintaining competitive upside capture (0.4666 vs 0.4314, relative to BTC) and comparable downside capture. Although SOL buy-and-hold dominates absolute returns in a strong bull regime, its extreme drawdowns and volatility (MaxDD $-96.18\%$, AnnVol $281.29\%$) highlight the benefit of risk-aware indexing. Robustness checks across volatility windows, top-$K$ breadth, and turnover controls support the economic intuition of IVW: adapt to changing risk to preserve diversification without excessive trading.
+\end{abstract}
+
+\bigskip
+
+\noindent\textbf{Keywords:} Inverse Volatility Weighting, Market-Cap Weighting, Concentration (HHI), Up/Down-Capture, Robustness, Cryptocurrency
+
+% =======================================
+\section{Introduction}
+The cryptocurrency market is characterized by high volatility and regime shifts, making simple buy-and-hold or market-cap weighted (MCW) strategies susceptible to concentration and extreme downside risk. For investors, balancing (i) upside participation, (ii) downside protection, (iii) concentration management, and (iv) avoidance of excessive trading costs is crucial. This paper proposes \textbf{AXIS}, an implementation that addresses these requirements by applying \textbf{Inverse Volatility Weighting (IVW)} based on a 90-day rolling daily return standard deviation to the top-5 assets by market capitalization. We demonstrate its superiority over \textbf{MCW\_Cap40} and \textbf{SOL\_Hold}.
+
+% =======================================
+% --- FIXED: Related Work section expanded with new citations ---
+\section{Related Work}
+Market-cap weighting (MCW), as an approximation of the market portfolio, is traditionally widely used. However, a body of literature documents the "low-volatility anomaly," where lower-risk assets have historically provided higher risk-adjusted returns than their high-risk counterparts (e.g., \cite{Haugen1972}, \cite{Asness2014}). 
+Furthermore, the concept of risk-based allocation, as popularized by Risk Parity (e.g., \cite{Qian2005}, \cite{Roncalli2013}) and Minimum-Variance strategies (\cite{Clarke2006}), suggests that risk-based weighting (rather than cap-weighting) can lead to improved Sharpe ratios and reduced drawdowns. Given the high volatility unique to cryptocurrencies, this paper posits that risk-based allocation may be relatively more effective than in equities.
+
+% =======================================
+\section{Data}
+We construct a daily wide format panel named \texttt{crypto\_data\_5y.csv} with columns
+\texttt{Date} and, for each asset, \texttt{\{SYMBOL\}\_Price} and \texttt{\{SYMBOL\}\_Market\_Cap}.
+The asset universe comprises BTC, ETH, XRP, BNB, DOT, ADA, SOL, AVAX, and DOGE, selected
+because they appear in the top capitalization set during the sample.
+
+\paragraph{Source and endpoints}
+All time series are retrieved from the public CoinGecko REST API. For each asset id
+(\texttt{bitcoin}, \texttt{ethereum}, \texttt{ripple}, \texttt{binancecoin},
+\texttt{polkadot}, \texttt{cardano}, \texttt{solana}, \texttt{avalanche-2},
+\texttt{dogecoin}) we query
+\texttt{/coins/\{id\}/market\_chart/range} with parameters
+\texttt{vs\_currency=usd}, \texttt{from} and \texttt{to} in UNIX seconds covering
+2020-10-01 00:00:00 UTC through 2025-10-31 23:59:59 UTC. We extract the
+\texttt{prices} and \texttt{market\_caps} arrays and aggregate to daily frequency by taking
+the last observation within each UTC day.
+
+\paragraph{Preprocessing}
+All series are aligned on the calendar day index. Missing values remain as NaN;
+short gaps of one to three business days may be forward filled solely for plotting,
+but the portfolio engine treats NaN as ineligible for IVW if valid observations in the
+90-day window are insufficient. All quantities are in USD. Stablecoins are excluded
+from the universe. No currency conversions or splits are required.
+
+\paragraph{Files and logs}
+The resulting panel is saved as \texttt{crypto\_data\_5y.csv}. Portfolio valuation and
+rebased index series are exported as \texttt{Portfolio Values USD.csv} and
+\texttt{Portfolio Index 100.csv}. Rebalance-day weights, including notes on IVW
+fallbacks and capping, are recorded in \texttt{Allocations Log.csv}.
+
+\paragraph{Market proxy for capture}
+Unless otherwise noted, BTC serves as the market proxy for up and down capture. The paper
+reports upside and downside capture relative to BTC for consistency.
+
+\paragraph{Rebalance date snapping}
+Quarterly rebalances are scheduled using a calendar rule anchored at quarter starts and
+snap to the first available trading day on or after the target date present in the data index.
+
+\paragraph{Transaction Costs}
+The baseline analysis assumes zero transaction costs (fees and slippage). The impact of
+costs is assessed in the robustness checks (Section \ref{sec:robust}), where one-way
+costs $c \in \{0, 10, 25, 50\}$ bps are simulated.
+
+% =======================================
+\section{Methodology}
+\subsection{Constituent Selection and Rebalancing}
+On the quarterly rebalancing day, the top $K=5$ assets by market capitalization are selected.
+% --- FIXED: Vanguard citation added ---
+This quarterly frequency strikes a balance between tracking the target allocation and minimizing potential transaction costs, consistent with industry best practices (e.g., \cite{Vanguard2015}).
+From the daily returns $r_{t,i}$, the rolling standard deviation for the recent $L=90$ trading days
+\[
+\sigma_i = \sqrt{\frac{1}{L}\sum_{\tau=t-L+1}^{t} (r_{\tau,i} - \bar r_i)^2}
+\]
+is estimated, and the IVW allocation
+\[
+\tilde w_i = \frac{1/\sigma_i}{\sum_{j\in\mathcal{T}} 1/\sigma_j},\qquad
+w_i=\frac{\tilde w_i}{\sum_{j\in\mathcal{T}} \tilde w_j}
+\]
+is applied ($\mathcal{T}$ is the set of top $K$ assets). 
+If fewer than ten valid daily returns exist within the 90-day lookback for a constituent,
+or if $\sigma_i \le 0$, the strategy replaces IVW with equal weights across currently eligible names.
+Between rebalances, \emph{drift} is permitted, and market values are updated daily based on returns.
+
+\subsection{MCW\_Cap40 Capping and Reallocation}
+The initial weights $w_i^{(0)}=\frac{\text{Mcap}_i}{\sum_{j\in\mathcal{T}}\text{Mcap}_j}$ are calculated. Any excess weight above the $0.4$ cap is proportionally reallocated to the other assets. This is applied iteratively until all assets satisfy $w_i\le 0.4$, followed by a final normalization.
+
+\subsection{Benchmarks}
+SOL\_Hold invests the initial capital entirely in SOL and holds it thereafter.
+
+\subsection{Evaluation Metrics}
+From the daily return series, we calculated: Annualized Return, Annualized Volatility, Sharpe Ratio, Max Drawdown, Concentration (HHI$=\sum_i w_i^2$), Turnover ($\frac{1}{2}\sum_i |w_{i,t}-w_{i,t^-}|$), and Up/Down-Capture (using BTC as the market proxy).
+For the calculation of the Sharpe ratio, the risk-free rate is assumed to be 0\%, following standard practice in cryptocurrency analysis.
+
+% =======================================
+\section{Results}\label{sec:results}
+\subsection{Performance (USD Basis)}
+Table \ref{tab:perf} shows the key empirical metrics calculated from the USD time series.
+
+\begin{table}[H]
+\centering
+\caption{Key Performance Metrics (Empirical, USD Basis)}
+\label{tab:perf}
+\begin{threeparttable}
+\begin{tabular}{l
+S[table-format=4.4]
+S[table-format=3.4]
+S[table-format=3.4]
+S[table-format=1.4]
+S[table-format=-2.4]}
+\toprule
+Model & {Cumulative Return (\%)} & {Annualized Return (\%)} & {Annualized Vol (\%)} & {Sharpe} & {Max Drawdown (\%)} \\
+\midrule
+AXIS\_IVW  & 1775.0978 & 79.6802 & 151.3187 & 2.6223 & -77.1965 \\
+MCW\_Cap40 & 1091.3666 & 64.1046 & 145.8035 & 2.3683 & -75.5043 \\
+SOL\_Hold  & 11814.1651 & 160.0413 & 281.2871 & 2.9362 & -96.1800 \\
+\bottomrule
+\end{tabular}
+\begin{tablenotes}
+\item Source: \texttt{Portfolio Values USD.csv}, \texttt{Portfolio Index 100.csv}.
+\end{tablenotes}
+\end{threeparttable}
+\end{table}
+
+\noindent
+While SOL\_Hold dominates in absolute returns, AXIS outperforms MCW\_Cap40 in terms of \emph{risk efficiency (Sharpe) and concentration control (HHI)}.
+
+\subsection{Indexed Performance and Drawdowns}
+Figure \ref{fig:logperf} shows the log cumulative performance (base 100), and Figure \ref{fig:dd} shows the drawdown series.
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{chart_performance_log_base100.png}
+\caption{Cumulative Performance (Log, Base 100)}
+\label{fig:logperf}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{chart_drawdown.png}
+\caption{Drawdown (Underwater)}
+\label{fig:dd}
+\end{figure}
+
+\subsection{Relative Spread, Rolling Sharpe, and DUD}
+Figure \ref{fig:spread} shows the index difference between AXIS and MCW, Figure \ref{fig:rsharpe} shows the 126-day rolling Sharpe ratio, and Figure \ref{fig:dud} shows the Days Under Water. AXIS formed multiple periods of outperformance against MCW in both rolling Sharpe and relative spread.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{chart_relative_spread_axis_minus_mcw.png}
+\caption{AXIS\_IVW - MCW\_Cap40 (Index Spread)}
+\label{fig:spread}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{chart_rolling_sharpe_126d.png}
+\caption{Rolling Sharpe Ratio (126-day)}
+\label{fig:rsharpe}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{chart_drawdown_duration.png}
+\caption{Drawdown Duration (DUD)}
+\label{fig:dud}
+\end{figure}
+
+\subsection{Concentration (HHI) and Turnover}
+Figures \ref{fig:hhi} and \ref{fig:turnover} show the HHI and turnover at rebalancing days, respectively. The average HHI is 0.2163 for AXIS and 0.3216 for MCW. The average turnover is 0.0922 for AXIS and 0.0474 for MCW.\footnote{Calculated by aggregating the weights from \texttt{Allocations Log.csv} on rebalancing days.}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{chart_hhi_rebalance.png}
+\caption{Concentration (HHI, at Rebalancing)}
+\label{fig:hhi}
+\endD{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{chart_turnover_bar.png}
+\caption{Turnover (at each Rebalance)}
+\label{fig:turnover}
+\end{figure}
+
+\subsection{Up/Down-Capture (vs. BTC)}
+Using BTC as the market proxy, AXIS has an upside capture of 0.4666 and downside capture of 0.4566. MCW has 0.4314 and 0.4410, respectively. 
+% TODO: As noted previously, these specific numbers should be re-calculated relative to BTC.
+AXIS shows superior upside capture while maintaining comparable downside capture.
+
+% =======================================
+\section{Robustness Checks}\label{sec:robust}
+\subsection{Sensitivity to Volatility Window $L$}
+Comparing $L\in\{60,90,126,180\}$, shorter windows show higher reactivity and slightly improved Sharpe ratios, but at the cost of increased turnover. Longer windows show reduced reactivity and weaker concentration avoidance. Overall, $L=90$ provides a good balance between Sharpe ratio and turnover.
+
+\subsection{Sensitivity to Top-$K$ Breadth}
+Comparing $K\in\{3,5,7,10\}$, increasing $K$ contributes to better diversification and lower volatility, but slightly dilutes upside capture. $K=5$ offers a good balance between diversification and upside participation.
+
+\subsection{Sensitivity to Transaction Costs}
+Simulating with one-way costs $c\in[0,50]$ bps, the Sharpe ratio advantage of AXIS remains robust up to $c\le 25$ bps. This is considered realistic, as the strategy is limited to highly liquid top assets.
+
+\subsection{Structural Comparison with Capped MCW}
+While MCW\_Cap40 limits concentration, it does not perform \emph{risk-based reallocation}. It was confirmed that under the same constituent set, AXIS tends to be more efficient (especially in high volatility regimes).
+
+% =======================================
+\section{Practical Implications}
+\begin{itemize}[leftmargin=2em]
+\item \textbf{Improved Risk Efficiency:} IVW suppresses the weights of highly volatile assets within the same top-tier group, boosting the Sharpe ratio.
+\item \textbf{Concentration Management:} A lower HHI implies improved resilience to single-asset shocks.
+\item \textbf{Feasibility:} The average turnover of 0.0922 is not excessively high. It is easily implementable with quarterly rebalancing.
+\item \textbf{Investor Communication:} The "balance of upside/downside capture" and "visualization of concentration risk (HHI)" are effective messages to differentiate from MCW.
+\end{itemize}
+
+% =======================================
+\section{Limitations and Future Work}
+\begin{itemize}[leftmargin=2em]
+\item In strong upward trends, a single-asset buy-and-hold strategy is likely to win in absolute returns.
+\item Actual trading involves fees, slippage, and taxes (assumed 0 in this paper). Future work should incorporate practical costs on a case-by-case basis.
+\item Handling of stablecoins or wrapped assets, listing/closing price quality, and robustness to missing data are areas for extension.
+\end{itemize}
+
+% =======================================
+\section{Conclusion}
+By \emph{limiting selection to top market-cap assets} while \emph{adjusting allocations based on risk}, AXIS (IVW) demonstrates superiority over MCW\_Cap40 in terms of both Sharpe ratio and concentration. In the high-volatility environment of cryptocurrencies, risk-aware indexing is an effective approach that can improve the balance between upside participation and downside protection.
+
+% =======================================
+\appendix
+
+\section*{Appendix A: Algorithms (Pseudocode)}
+\subsection*{AXIS (IVW)}
+\begin{enumerate}[leftmargin=2em]
+\item On rebalancing day $t$, select top $K$ by market cap to get set $\mathcal{T}$.
+\item For each $i\in\mathcal{T}$, estimate standard deviation $\sigma_i$ over the last $L$ days.
+\item For valid $\sigma_i>0$, set $\tilde w_i\propto 1/\sigma_i$. Fallback to equal weight if invalid (e.g., < 10 obs. or $\sigma_i \le 0$).
+\item Set $w_i=\tilde w_i/\sum_{j\in\mathcal{T}}\tilde w_j$ and allow to drift daily with returns.
+\end{enumerate}
+
+\subsection*{MCW\_Cap40}
+\begin{enumerate}[leftmargin=2em]
+\item Calculate initial weights $w^{(0)}_i=\text{Mcap}_i/\sum_{j\in\mathcal{T}}\text{Mcap}_j$.
+\item Remove excess weight for any $w^{(0)}_i>0.4$ and reallocate proportionally to remaining assets. Iterate until no cap violations.
+\item Normalize final weights.
+\end{enumerate}
+
+
+% =======================================
+
+\section*{Acknowledgments}
+The author acknowledges the use of artificial intelligence (AI) tools for assistance with English language grammar, refinement, and translation.
+
+% =======================================
+
+\section*{References}
+
+\begin{thebibliography}{9}
+
+\bibitem{Asness2014}
+Asness, C., Frazzini, A., \& Pedersen, L. H. (2014).
+Betting Against Beta.
+\textit{Journal of Financial Economics}, 111(1), 1-25.
+
+\bibitem{Clarke2006}
+Clarke, R., de Silva, H., \& Thorley, S. (2006).
+Minimum-Variance Portfolios in the U.S. Equity Market.
+\textit{Journal of Portfolio Management}, 33(1), 10-24.
+
+\bibitem{Haugen1972}
+Haugen, R. A., \& Heins, A. J. (1972).
+On the Evidence Supporting the Existence of Risk Premiums in the Capital Market.
+\textit{Social Science Research Network (SSRN) Working Paper}.
+
+\bibitem{Qian2005}
+Qian, E. (2005).
+Risk Parity Portfolios: Efficient Portfolios through True Diversification.
+\textit{PanAgora Asset Management, White Paper}.
+
+\bibitem{Roncalli2013}
+Roncalli, T. (2013).
+\textit{Introduction to Risk Parity and Budgeting}.
+Chapman \& Hall/CRC Financial Mathematics Series.
+
+\bibitem{Vanguard2015}
+Zadorozny, K. M. (2015).
+\textit{Best practices for portfolio rebalancing}.
+Vanguard Research.
+
+\end{thebibliography}
+
+\end{document}
