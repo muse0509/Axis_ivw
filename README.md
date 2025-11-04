@@ -1,4 +1,5 @@
 # AXIS: Inverse Volatility Weighted Crypto Index
+https://doi.org/10.5281/zenodo.17521527
 
 This repository contains the analysis code, data, and paper source for the empirical analysis of the AXIS (Inverse Volatility Weighted Top-5 Crypto Index).
 
