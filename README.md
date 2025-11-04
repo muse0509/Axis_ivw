@@ -6,8 +6,7 @@ This repository contains the analysis code, data, and paper source for the empir
 
 The full paper can be viewed on Zenodo:
 
-**[https://doi.org/10.5281/zenodo.XXXXXXX](https://doi.org/10.5281/zenodo.17521527)** *(TODO: Replace this with your DOI after uploading to Zenodo)*
-
+**[https://doi.org/10.5281/zenodo.XXXXXXX](https://doi.org/10.5281/zenodo.17521527)**
 ### Abstract
 This paper studies a risk-aware crypto index construction, the **AXIS** strategy, which selects the top-5 assets by market capitalization and assigns weights via inverse volatility weighting (IVW) with quarterly rebalancing. We compare AXIS against a capped market-cap-weighted competitor (MCW_Cap40) and a buy-and-hold SOL benchmark. Results show that AXIS achieves a higher Sharpe ratio (2.6223 vs 2.3683) and lower concentration (average HHI 0.2163 vs 0.3216) than MCW_Cap40, highlighting the benefits of risk-aware indexing in the volatile cryptocurrency market.
 
